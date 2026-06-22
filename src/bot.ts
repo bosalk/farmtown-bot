@@ -14,37 +14,41 @@ export async function runWallet(wallet: Wallet): Promise<void> {
 	let consecutiveErrors = 0
 	let loggedIn = false
 
-	log.info(wallet.label, `start (mode=${config.mode})`)
+	log.info(wallet.label, `start (mode=${config.mode}, farmer=${client.farmerName})`)
 
 	while (true) {
 		try {
 			if (!loggedIn) {
 				await client.login()
 				loggedIn = true
-				log.info(wallet.label, "login OK")
+				log.info(wallet.label, "login OK", { farmerName: client.farmerName })
 			}
 
 			const state: GameState = await client.getState()
 			log.info(wallet.label, "state", {
 				gold: state.gold,
-				farmPoints: state.farmPoints,
 				level: state.level,
+				xp: state.xp,
 				plots: state.plots.length,
 				ready: state.plots.filter((p: Plot) => p.state === "ready").length,
+				empty: state.plots.filter((p: Plot) => p.state === "empty").length,
 				orders: state.orders.filter((o: Order) => o.canComplete).length,
+				poolOpen: state.pool?.open ?? null,
 			})
 
-			const decisions = decide(state)
-			for (const d of decisions) {
+			for (const d of decide(state)) {
 				switch (d.action) {
-					case "harvest": {
-						const plot = state.plots.find((p) => p.id === d.plotId)!
-						await client.harvest(plot)
+					case "buySeeds":
+						await client.buySeeds(d.crop, d.qty)
 						break
-					}
 					case "plant": {
 						const plot = state.plots.find((p) => p.id === d.plotId)!
 						await client.plant(plot, d.crop)
+						break
+					}
+					case "harvest": {
+						const plot = state.plots.find((p) => p.id === d.plotId)!
+						await client.harvest(plot)
 						break
 					}
 					case "completeOrder": {
@@ -52,21 +56,26 @@ export async function runWallet(wallet: Wallet): Promise<void> {
 						await client.completeOrder(order)
 						break
 					}
+					case "sacrificePool":
+						await client.sacrificeToPool(d.resource, d.amount)
+						break
+					case "grind":
+						log.debug(wallet.label, `grind: ${d.reason}`)
+						break
 					case "idle":
 						log.debug(wallet.label, `idle: ${d.reason}`)
 						break
 				}
-				// jeda kecil antar-aksi biar manusiawi
 				await sleep(800 + Math.random() * 1500)
 			}
 
 			consecutiveErrors = 0
 		} catch (e) {
 			consecutiveErrors++
-			loggedIn = false // paksa re-login kalau error
+			loggedIn = false
 			log.error(wallet.label, `error #${consecutiveErrors}`, { err: String(e) })
 			if (consecutiveErrors >= config.kill.maxConsecutiveErrors) {
-				await alert("KILL SWITCH", `${wallet.label} disabled: ${consecutiveErrors} error berturut-turut.\n${String(e)}`, 0xed4245)
+				await alert("KILL SWITCH", `${wallet.label} disabled: ${consecutiveErrors} error berturut.\n${String(e)}`, 0xed4245)
 				log.error(wallet.label, "KILL SWITCH — stop loop wallet ini")
 				return
 			}

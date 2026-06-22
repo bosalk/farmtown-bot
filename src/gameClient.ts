@@ -1,24 +1,45 @@
 import { config, isLive } from "./config.js"
 import { log } from "./logger.js"
+import { randomFarmerName } from "./username.js"
 import type { Wallet } from "./wallet.js"
-import type { GameState, Plot, Order, MyFarmResponse, SessionResponse } from "./types.js"
+import type { GameState, Plot, Order, MyFarmResponse, SessionResponse, PoolInfo } from "./types.js"
 
-/**
- * Endpoint FarmTown yang udah ketemu dari recon.
- * Base = https://play.farmtown.online
- */
+/** Endpoint FarmTown (base = https://play.farmtown.online). */
 export const ENDPOINTS = {
+	// --- udah ketemu ---
 	status: "/api/status",
-	session: "/api/auth/session", // GET -> { walletSessionToken, expiresAt, ... }  (keep-alive)
+	gameTime: "/api/game/time",
+	session: "/api/auth/session",
 	profile: "/api/auth/profile",
-	myFarm: "/api/farms/my", // GET -> { player, farm }  (BUKAN gold/plots)
-	// TODO[recon]: state gameplay (gold/plots/orders) + plant/harvest/order — belum ketemu
+	myFarm: "/api/farms/my",
+	starsBalance: "/api/token/stars/balance",
+	starsBundles: "/api/token/stars/bundles",
+	starsLedger: "/api/token/stars/ledger",
+	starsPaymentConfig: "/api/token/stars/payment-config",
+
+	// --- TODO[recon]: login otomatis (Connect Wallet) ---
+	authNonce: "", // mis. "/api/auth/nonce"
+	authVerify: "", // mis. "/api/auth/verify"
+	createFarm: "", // signup: set farmer name + bikin farm
+
+	// --- TODO[recon]: state + aksi gameplay (liat tombol Farm Menu) ---
+	farmState: "", // gold/plots/orders — mis. "/api/farms/{id}" / WebSocket
+	storeBuySeed: "", // tombol Store -> beli bibit
+	plant: "",
+	harvest: "",
+	orders: "", // tombol Orders
+	completeOrder: "",
+
+	// --- TODO[recon]: Farmer's Pool (tombol "Farmer's Pool", AKTIF sekarang) ---
+	poolInfo: "",
+	poolSacrifice: "",
 } as const
 
 export class GameClient {
 	private token: string | null = null
 	private cookie: string | null = null
 	private readonly base: string
+	readonly farmerName: string
 
 	farmId: string | null = null
 	slug: string | null = null
@@ -26,14 +47,8 @@ export class GameClient {
 
 	constructor(private readonly wallet: Wallet) {
 		this.base = config.game.apiBase || config.game.baseUrl
-		// Jalur tes cepat: token manual hasil copy dari DevTools (buat DRY_RUN).
+		this.farmerName = randomFarmerName()
 		if (config.manualSessionToken) this.token = config.manualSessionToken
-	}
-
-	/** Perlu refresh kalau sisa < 5 menit. */
-	sessionNeedsRefresh(): boolean {
-		if (this.sessionExpiresAt === null) return true
-		return Date.now() > this.sessionExpiresAt - 5 * 60_000
 	}
 
 	private headers(extra: Record<string, string> = {}): Record<string, string> {
@@ -62,21 +77,31 @@ export class GameClient {
 		return (await res.json()) as T
 	}
 
-	// ============================================================
-	// LOGIN / SESI
-	// ============================================================
+	// ===== LOGIN / SESI =====
 	async login(): Promise<void> {
 		if (this.token) {
-			// Udah ada token (manual / dari sesi sebelumnya) -> validasi + refresh
 			await this.refreshSession()
 			return
 		}
-		// TODO[recon]: flow Connect Wallet headless (nonce -> sign -> verify -> cookie/token).
-		// Butuh request login dari DevTools buat ngisi ini.
-		throw new Error("login() belum bisa otomatis — set MANUAL_SESSION_TOKEN di .env, atau kasih request Connect Wallet dari DevTools")
+		await this.autoLogin()
 	}
 
-	/** Hit /api/auth/session: ambil walletSessionToken + perpanjang sesi (keep-alive). */
+	/** TODO[recon]: Connect Wallet headless (nonce -> sign -> verify). */
+	private async autoLogin(): Promise<void> {
+		if (!ENDPOINTS.authNonce || !ENDPOINTS.authVerify) {
+			throw new Error("autoLogin belum bisa — set MANUAL_SESSION_TOKEN, atau kasih request nonce+verify dari DevTools")
+		}
+		const { message } = await this.req<{ message: string }>("POST", ENDPOINTS.authNonce, { address: this.wallet.publicKey })
+		const signature = this.wallet.signMessage(message)
+		const v = await this.req<{ walletSessionToken?: string }>("POST", ENDPOINTS.authVerify, {
+			address: this.wallet.publicKey,
+			signature,
+			displayName: this.farmerName,
+		})
+		if (v.walletSessionToken) this.token = v.walletSessionToken
+		await this.refreshSession()
+	}
+
 	async refreshSession(): Promise<SessionResponse> {
 		const s = await this.req<SessionResponse>("GET", ENDPOINTS.session)
 		if (!s.authenticated || !s.gameplayAllowed) {
@@ -89,7 +114,6 @@ export class GameClient {
 		return s
 	}
 
-	/** Identitas + meta farm. */
 	async loadMyFarm(): Promise<MyFarmResponse> {
 		const r = await this.req<MyFarmResponse>("GET", ENDPOINTS.myFarm)
 		this.farmId = r.farm?.id ?? this.farmId
@@ -97,13 +121,20 @@ export class GameClient {
 		return r
 	}
 
-	// ============================================================
-	// STATE GAMEPLAY (gold/plots/orders) — read-only (DRY_RUN)
-	// SEMENTARA: pakai data dari /api/farms/my (level/xp) sampai endpoint grid ketemu.
-	// TODO[recon]: ganti ke endpoint plots/gold beneran + mapping field-nya.
-	// ============================================================
+	async getPoolInfo(): Promise<PoolInfo | null> {
+		if (!ENDPOINTS.poolInfo) return null
+		try {
+			return await this.req<PoolInfo>("GET", ENDPOINTS.poolInfo)
+		} catch (e) {
+			log.warn(this.wallet.label, "getPoolInfo gagal", { err: String(e) })
+			return null
+		}
+	}
+
+	// ===== STATE ===== TODO[recon]: ganti ke endpoint plots/gold beneran.
 	async getState(): Promise<GameState> {
 		const f = await this.loadMyFarm()
+		const pool = await this.getPoolInfo()
 		return {
 			gold: 0, // TODO[recon]
 			farmPoints: 0, // TODO[recon]
@@ -111,24 +142,38 @@ export class GameClient {
 			xp: f.player?.xp ?? 0,
 			plots: [], // TODO[recon]
 			orders: [], // TODO[recon]
+			pool,
 		}
 	}
 
-	// ============================================================
-	// AKSI MUTASI — DRY_RUN: log | LIVE: kirim (butuh endpoint recon)
-	// ============================================================
-	async harvest(plot: Plot): Promise<void> {
-		if (!isLive()) return log.info(this.wallet.label, `[DRY_RUN] would HARVEST plot ${plot.id}`)
-		throw new Error("harvest() LIVE belum diisi — butuh endpoint dari recon")
+	// ===== AKSI ===== DRY_RUN: log doang | LIVE: kirim (butuh endpoint recon)
+	async buySeeds(crop: string, qty: number): Promise<void> {
+		if (!isLive()) return log.info(this.wallet.label, `[DRY_RUN] would BUY ${qty}x ${crop} seed`)
+		if (!ENDPOINTS.storeBuySeed) throw new Error("buySeeds() LIVE belum diisi — butuh endpoint Store dari recon")
+		await this.req("POST", ENDPOINTS.storeBuySeed, { crop, qty })
 	}
 
 	async plant(plot: Plot, crop: string): Promise<void> {
 		if (!isLive()) return log.info(this.wallet.label, `[DRY_RUN] would PLANT ${crop} di plot ${plot.id}`)
-		throw new Error("plant() LIVE belum diisi — butuh endpoint dari recon")
+		if (!ENDPOINTS.plant) throw new Error("plant() LIVE belum diisi — butuh endpoint dari recon")
+		await this.req("POST", ENDPOINTS.plant, { plotId: plot.id, crop })
+	}
+
+	async harvest(plot: Plot): Promise<void> {
+		if (!isLive()) return log.info(this.wallet.label, `[DRY_RUN] would HARVEST plot ${plot.id}`)
+		if (!ENDPOINTS.harvest) throw new Error("harvest() LIVE belum diisi — butuh endpoint dari recon")
+		await this.req("POST", ENDPOINTS.harvest, { plotId: plot.id })
 	}
 
 	async completeOrder(order: Order): Promise<void> {
 		if (!isLive()) return log.info(this.wallet.label, `[DRY_RUN] would COMPLETE order ${order.id} (+${order.rewardGold} gold)`)
-		throw new Error("completeOrder() LIVE belum diisi — butuh endpoint dari recon")
+		if (!ENDPOINTS.completeOrder) throw new Error("completeOrder() LIVE belum diisi — butuh endpoint dari recon")
+		await this.req("POST", ENDPOINTS.completeOrder, { orderId: order.id })
+	}
+
+	async sacrificeToPool(resource: "gold" | "farmPoints" | "level", amount: number): Promise<void> {
+		if (!isLive()) return log.info(this.wallet.label, `[DRY_RUN] would SACRIFICE ${amount} ${resource} -> Pool claim power`)
+		if (!ENDPOINTS.poolSacrifice) throw new Error("sacrificeToPool() LIVE belum diisi — butuh endpoint Pool dari recon")
+		await this.req("POST", ENDPOINTS.poolSacrifice, { resource, amount })
 	}
 }

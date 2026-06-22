@@ -12,11 +12,11 @@ async function main() {
 	log.info("main", `FarmTown bot start | mode=${config.mode} | wallets=${wallets.length}`)
 	await alert("Bot start", `mode=${config.mode}, wallets=${wallets.length}`)
 
-	// Jalankan tiap wallet paralel, tapi di-stagger biar nggak barengan
+	// Stagger + jitter acak antar-wallet biar nggak barengan (anti-detect).
 	const runners: Promise<void>[] = []
 	for (const w of wallets) {
 		runners.push(runWallet(w))
-		await sleep(config.loop.walletStaggerMs)
+		await sleep(config.loop.walletStaggerMs + Math.random() * config.loop.walletStaggerMs)
 	}
 	await Promise.all(runners)
 }

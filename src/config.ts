@@ -13,6 +13,12 @@ function str(name: string, def = ""): string {
 	return process.env[name] ?? def
 }
 
+function bool(name: string, def = false): boolean {
+	const v = process.env[name]
+	if (v === undefined || v === "") return def
+	return ["1", "true", "yes", "on"].includes(v.toLowerCase())
+}
+
 export const config = {
 	mode: str("BOT_MODE", "DRY_RUN").toUpperCase() as BotMode,
 
@@ -32,9 +38,18 @@ export const config = {
 		.map((k) => k.trim())
 		.filter((k) => k.length > 0),
 
-	// Token sesi hasil copy dari DevTools (GET /api/auth/session -> walletSessionToken).
-	// Buat tes cepat DRY_RUN tanpa flow login otomatis. Expired ~30 menit.
 	manualSessionToken: str("MANUAL_SESSION_TOKEN"),
+
+	target: {
+		level: num("TARGET_LEVEL", 10),
+	},
+
+	pool: {
+		enabled: bool("POOL_ENABLED", false),
+		maxGoldSacrificePct: num("POOL_MAX_GOLD_SACRIFICE_PCT", 50),
+		minLevelFloor: num("POOL_MIN_LEVEL_FLOOR", 10),
+		farmPointsBuffer: num("POOL_FARM_POINTS_BUFFER", 0),
+	},
 
 	loop: {
 		minMs: num("LOOP_MIN_MS", 45000),

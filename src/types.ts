@@ -1,5 +1,3 @@
-// ===== Respons auth (dari recon) =====
-
 export type SessionResponse = {
 	ok: boolean
 	authenticated: boolean
@@ -9,15 +7,9 @@ export type SessionResponse = {
 	walletAddress: string
 	walletSessionLastActiveAt: string
 	walletSessionExpiresAt: string
-	walletSessionToken: string // JWT 30 menit — dipakai buat auth gameplay
+	walletSessionToken: string
 	profile: ProfilePlayer
 	farm: FarmMeta
-}
-
-export type ProfileResponse = {
-	ok: boolean
-	authUserId: string
-	profile: ProfilePlayer
 }
 
 export type MyFarmResponse = {
@@ -32,8 +24,6 @@ export type ProfilePlayer = {
 	legacyDevPlayerId: string | null
 	walletAddress: string
 	walletVerified: boolean
-	walletSessionLastActiveAt?: string
-	walletSessionExpiresAt?: string
 	level: number
 	xp: number
 }
@@ -47,16 +37,18 @@ export type FarmMeta = {
 	createdAt: string
 }
 
-// ===== State gameplay (plots/gold/orders) =====
-// TODO[recon]: endpoint belum ketemu. Sesuaikan field setelah dapet respons.
+// ===== State gameplay ===== TODO[recon]: sesuaikan field setelah dapet respons.
 export type GameState = {
 	gold: number
 	farmPoints: number
 	level: number
 	xp: number
-	energy?: number
+	stars?: number
+	seeds?: number
+	land?: number
 	plots: Plot[]
 	orders: Order[]
+	pool?: PoolInfo | null
 }
 
 export type Plot = {
@@ -73,8 +65,19 @@ export type Order = {
 	canComplete: boolean
 }
 
+export type PoolInfo = {
+	open: boolean
+	unlockLevel: number
+	rates?: { goldPerPower?: number; farmPointsPerPower?: number; levelPerPower?: number }
+	myClaimPower?: number
+	totalClaimPower?: number
+}
+
 export type Decision =
-	| { action: "harvest"; plotId: string }
+	| { action: "buySeeds"; crop: string; qty: number }
 	| { action: "plant"; plotId: string; crop: string }
+	| { action: "harvest"; plotId: string }
 	| { action: "completeOrder"; orderId: string }
+	| { action: "sacrificePool"; resource: "gold" | "farmPoints" | "level"; amount: number }
+	| { action: "grind"; reason: string }
 	| { action: "idle"; reason: string }
